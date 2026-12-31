@@ -7,7 +7,7 @@ Only the latest version on the `main` branch receives security fixes.
 ## Reporting a vulnerability
 
 Please **do not open a public issue**. Use GitHub's private form instead:
-[Report a vulnerability](https://github.com/johlem/hwdict/security/advisories/new).
+[Report a vulnerability](https://github.com/johlem/hwdict-cli/security/advisories/new).
 
 Helpful details:
 

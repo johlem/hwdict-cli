@@ -175,7 +175,7 @@ class _HttpsOnly(urllib.request.HTTPRedirectHandler):
 
 def fetch(url, timeout, progress=None):
     request = urllib.request.Request(
-        url, headers={"User-Agent": f"hwdict/{__version__} (+https://github.com/johlem/hwdict)"})
+        url, headers={"User-Agent": f"hwdict/{__version__} (+https://github.com/johlem/hwdict-cli)"})
     opener = urllib.request.build_opener(_HttpsOnly)
     with opener.open(request, timeout=timeout) as response:
         total = int(response.headers.get("Content-Length") or 0)

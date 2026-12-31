@@ -1,6 +1,6 @@
-# hwdict
+# hwdict-cli
 
-Look up any hardware code from the terminal, offline first: MAC addresses, USB and PCI identifiers, EAN/UPC barcodes. For inventories, audits and anyone holding a part with a number on it.
+`hwdict` looks up any hardware code from the terminal, offline first: MAC addresses, USB and PCI identifiers, EAN/UPC barcodes. For inventories, audits and anyone holding a part with a number on it.
 
 ![hwdict demo: a MAC address gives Cisco, a PCI identifier gives an Intel network card, then five codes at once with one barcode error, and an export to CSV](docs/images/demo.gif)
 
@@ -12,7 +12,7 @@ Look up any hardware code from the terminal, offline first: MAC addresses, USB a
 ## Quick start
 
 ```sh
-git clone https://github.com/johlem/hwdict && cd hwdict
+git clone https://github.com/johlem/hwdict-cli && cd hwdict-cli
 ./bin/hwdict run update
 ./bin/hwdict 00:00:0C:12:34:56
 ```
