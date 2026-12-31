@@ -331,6 +331,79 @@ class Hardware(unittest.TestCase):
         self.assertEqual({r["type"] for r in self.items("-t", "disk", "--type", "cpu").values()}, {"disk", "cpu"})
         self.assertEqual(run("list", "hardware", "-t", "printer")[0], 2)
 
+    def test_compare_with_itself(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for name, options in (("a.json", ()), ("a.csv", ()), ("m.json", ("--mask",)), ("m.csv", ("--mask",))):
+                export = str(Path(folder, name))
+                self.run_it("-o", export, *options)
+                code, out, _ = self.run_it("--compare", export)
+                self.assertEqual((code, "No difference" in out), (0, True), (name, out))
+                self.assertEqual("masked" in out, bool(options), name)
+
+    def changed(self, folder):
+        """An export of the invented computer, then the same computer with six changes."""
+        export = str(Path(folder, "before.json"))
+        self.run_it("-o", export)
+        root = fake_machine.build(Path(folder, "machine"))
+        fake_machine.change(root)
+        return export, str(root)
+
+    def test_compare_finds_each_change(self):
+        with tempfile.TemporaryDirectory() as folder:
+            export, root = self.changed(folder)
+            code, out, _ = self.run_it("--compare", export, "--json", root=root)
+            body = json.loads(out)
+            self.assertEqual((code, {(r["status"], r["input"]) for r in body["results"]}), (1, {
+                ("changed", "firmware"), ("replaced", "nvme0n1"), ("replaced", "enx00000caabbcc"),
+                ("removed", "BAT0"), ("replaced", "0000:0b:00.0"), ("added", "1-7")}))
+            disk = next(r for r in body["results"] if r["input"] == "nvme0n1")
+            self.assertIn("S7FAKE0044 -> S7OTHER999", disk["fields"]["reason"])
+            after = str(Path(folder, "after.json"))
+            self.run_it("-o", after, root=root)
+            with tempfile.TemporaryDirectory() as empty:   # two exports need no Linux machine
+                two = json.loads(self.run_it("--compare", export, after, "--json", root=empty)[1])
+            self.assertEqual(two["results"], body["results"])
+            code, out, _ = self.run_it("--compare", export, "--type", "battery", root=root)
+            self.assertIn("1 difference: 1 removed", out)
+
+    def test_compare_hides_the_numbers_too(self):
+        with tempfile.TemporaryDirectory() as folder:
+            export, root = self.changed(folder)
+            for form in ("text", "json", "csv", "md"):
+                out = self.run_it("--compare", export, "--mask", "--format", form, root=root)[1]
+                self.assertIn("different serial number", out)
+                for secret in (*fake_machine.SECRETS, "S7OTHER999", "99:99:99", "USBNEW12345"):
+                    self.assertNotIn(secret.lower(), out.lower(), form)
+
+    def test_compare_with_an_older_list_of_codes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            export = str(Path(folder, "pci.csv"))
+            codes = [f"pci:v0000{v}d0000{d}sv0000{v}sd00000001bc02sc00i00" for v, d in
+                     (("1002", "7550"), ("144D", "A80C"), ("8086", "15F3"), ("1022", "14E0"))]
+            run("-", "-o", export, stdin="\n".join(codes))
+            code, out, _ = self.run_it("--compare", export)
+            self.assertEqual((code, "No difference" in out, "list of codes" in out), (0, True, True), out)
+
+    def test_compare_refuses_what_is_not_an_inventory(self):
+        bad = {"a.json": "{", "b.json": "[]", "c.json": '{"tool": "other", "results": []}', "d.txt": "hello",
+               "e.json": '{"tool": "hwdict", "results": [{"type": "ean"}]}', "f.json": '{"tool":"hwdict","results":[7]}',
+               "g.csv": "input,type,code,\nx,y,z\n", "h.json": '{"a":' * 50000}
+        with tempfile.TemporaryDirectory() as folder:
+            for name, content in bad.items():
+                Path(folder, name).write_text(content)
+                code, out, err = self.run_it("--compare", str(Path(folder, name)))
+                self.assertEqual((code, out), (2, ""), name)
+                self.assertNotIn("Traceback", err)
+            self.assertEqual(self.run_it("--compare", str(Path(folder, "missing.json")))[0], 2)
+
+    def test_compare_cleans_the_text_of_an_export(self):
+        row = {"input": "1-9", "type": "usb", "code": "1111:0001", "status": "found", "summary": "x\x1b[31m",
+               "fields": {"serial": ["odd"], "size": "\x1b[2J"}}
+        with tempfile.TemporaryDirectory() as folder:
+            export = Path(folder, "evil.json")
+            export.write_text(json.dumps({"tool": "hwdict", "results": [row], "options": 5, "version": {}}))
+            self.assertNotIn("\x1b", self.run_it("--compare", str(export), "-t", "usb")[1])
+
     def test_not_linux(self):
         with tempfile.TemporaryDirectory() as empty:
             code, out, err = self.run_it(root=empty)

@@ -21,6 +21,11 @@ STATES = {  # status: (symbol, plain symbol, 24-bit colour, 16-colour code, word
     "not_found": ("!", "[!]", "214;182;126", "33", "not found"),
     "not_checked": ("·", "[-]", "168;168;165", "90", "not checked"),
     "invalid": ("✗", "[x]", "224;160;160", "31", "invalid"),
+    # Comparison of two inventories
+    "added": ("+", "+", "163;196;163", "32", "added"),
+    "removed": ("-", "-", "224;160;160", "31", "removed"),
+    "replaced": ("!", "!", "214;182;126", "33", "replaced"),
+    "changed": ("~", "~", "166;189;212", "34", "changed"),
     "unrecognised": ("✗", "[x]", "224;160;160", "31", "not recognised"),
 }
 
@@ -131,6 +136,29 @@ def hardware_text(results, titles, paint, width=None):
         return "Nothing found for this selection.\n"
     counts = Counter(STATES[r.status][4] for r in results)
     lines.append(f"{len(results)} item{'s' if len(results) != 1 else ''}: " + ", ".join(f"{n} {word}" for word, n in counts.items()))
+    return "\n".join(lines) + "\n"
+
+
+def compare_text(differences, titles, headline, remarks, total, paint, width=None):
+    room = max(width - 14, 20) if width else 10**6
+    wrap = lambda text: textwrap.wrap(text, room, break_on_hyphens=False) or [""]  # noqa: E731
+    lines = [headline, ""]
+    for kind, title in titles.items():
+        rows = [d for d in differences if d.type == kind]
+        if not rows:
+            continue
+        lines += [paint.bold(title), ""]
+        for d in rows:
+            place = f" ({d.input})" if d.type != "pci" else f" ({d.code[:9]})"
+            first, *rest = wrap(d.summary + place)
+            lines.append(f"  {paint.state(d.status)} {d.status:<8}  {first}")
+            details = ", ".join(str(v) if k in ("size", "technology", "functions", "reason", "mac")
+                                else f"{k.replace('_', ' ')} {v}" for k, v in d.fields.items())
+            lines += [f"              {line}" for line in rest]
+            lines += [f"              {paint.dim(line)}" for line in wrap(details) if details]
+        lines.append("")
+    lines.append(total)
+    lines += [paint.dim(line) for remark in remarks for line in (textwrap.wrap(remark, width) if width else [remark])]
     return "\n".join(lines) + "\n"
 
 

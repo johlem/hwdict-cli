@@ -1,8 +1,8 @@
 # hwdict-cli
 
-`hwdict` looks up any hardware code from the terminal, offline first: MAC addresses, USB and PCI identifiers, EAN/UPC barcodes. It also lists every component of your own computer. For inventories, audits and anyone holding a part with a number on it.
+`hwdict` looks up any hardware code from the terminal, offline first: MAC addresses, USB and PCI identifiers, EAN/UPC barcodes. It also lists every component of your own computer, and shows what changed since an earlier export. For inventories, audits and anyone holding a part with a number on it.
 
-![hwdict demo: a MAC address gives Cisco, a PCI identifier gives an Intel network card, then five codes at once with one barcode error, and the disks and network cards of a computer with serial numbers masked](docs/images/demo.gif)
+![hwdict demo: a MAC address gives Cisco, a PCI identifier gives an Intel network card, then five codes at once with one barcode error, and the differences between a computer and an earlier export](docs/images/demo.gif)
 
 - **One command, no type to choose.** Paste a code: hwdict recognises what it is.
 - **Offline and private.** Your codes never leave your machine. Only `hwdict run update` uses the network, to download public registries.
@@ -40,6 +40,10 @@ With Nix, update with `git pull` then `nix profile upgrade hwdict-cli`.
 
 ![Inventory of a computer in sections: computer, processor, memory, disks, displays, network, battery, PCI and USB, with serial numbers and MAC addresses masked](docs/images/hardware.png)
 
+**What changed** · `hwdict list hardware --compare before.json`
+
+![Comparison with an earlier export: firmware changed, disk replaced by the same model with another serial number, network card replaced, battery removed, USB stick added](docs/images/compare.png)
+
 **A pair of numbers** · USB and PCI are both searched, the exact match wins
 
 ![Result for 8086:15f3: Intel Ethernet Controller I225-V on PCI, with a note about the weaker USB reading](docs/images/pci.png)
@@ -48,7 +52,7 @@ With Nix, update with `git pull` then `nix profile upgrade hwdict-cli`.
 
 ![Five codes identified on one line each, including a barcode with a wrong check digit](docs/images/many.png)
 
-*Captured from hwdict 0.2.1 with real public registries. The computer in the inventory is invented (`tests/fake_machine.py`); typing is sped up.*
+*Captured from hwdict 0.3.0 with real public registries. The computer in the inventory is invented (`tests/fake_machine.py`); typing is sped up.*
 
 ## What it recognises
 
@@ -75,6 +79,28 @@ Linux only. It reads `/sys` and `/proc`, and changes nothing. Memory modules and
 ```sh
 sudo "$(command -v hwdict)" list hardware
 ```
+
+## See what changed
+
+```sh
+hwdict list hardware -o before.json                       # keep a reference
+hwdict list hardware --compare before.json                # later: what is different now?
+hwdict list hardware --compare before.json after.json     # or compare two exports, on any computer
+hwdict list hardware --compare before.json -o changes.md  # as a report
+```
+
+| Sign | Meaning |
+|---|---|
+| `+ added` | was not there |
+| `- removed` | is gone, or unplugged |
+| `! replaced` | another item in the same place, **or the same model with another serial number** |
+| `~ changed` | same item, new firmware, BIOS, size... |
+
+- References can be JSON or CSV exports. Prefer JSON.
+- **Keep the reference unmasked, in a safe place.** With `--mask`, a disk swapped for the same model cannot be seen; hwdict says so. You can still add `--mask` when comparing, to share the result.
+- Memory modules are compared only if both sides were made with `sudo`.
+- Drivers, battery wear and random Wi-Fi addresses are ignored: they move by themselves.
+- Exit code: `0` no difference, `1` differences, `2` the comparison could not be made.
 
 ## Usage
 
@@ -110,6 +136,7 @@ Found a problem? Please report it privately: see [SECURITY.md](SECURITY.md).
 
 - A MAC address names the maker of the **network interface**, not always the brand of the product, and it can be changed by software.
 - A barcode gives its validity and the GS1 organisation that issued the number. It does **not** give the product name or the country of manufacture.
+- A comparison helps to find a change. No difference is not proof that nothing was touched.
 - An inventory shows what each device **says** it is. A malicious USB device can claim to be a keyboard from a known brand.
 - FRU numbers and chip markings are not supported yet.
 

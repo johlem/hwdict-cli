@@ -7,7 +7,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from . import __version__, hardware, output, sources
+from . import __version__, compare, hardware, output, sources
 from .lookup import TYPES, identify
 from .model import clean
 
@@ -21,6 +21,7 @@ Examples:
   hwdict 046d:c52b 4006381333931           several codes, one line each
   hwdict --input codes.txt -o report.csv   a whole file, exported
   hwdict list hardware --mask              this computer, without serial numbers
+  hwdict list hardware --compare old.json  what changed since that export
 
 Commands:
   hwdict CODE...           short for: hwdict show code CODE...
@@ -37,6 +38,8 @@ Options for codes:
 
 Options for list hardware:
       --mask               hide serial numbers and MAC addresses, on screen and in exports
+      --compare OLD [NEW]  differences between an export and this computer, or between two exports
+                           (JSON or CSV)
   -t, --type KIND          only one kind (can be repeated): system, cpu, memory, disk, display,
                            network, battery, pci or usb
 
@@ -54,6 +57,7 @@ Options everywhere:
   -h, --help               this help, also after a command
 
 Exit codes: 0 every code identified or decoded, 1 at least one was not, 2 wrong usage, 130 interrupted.
+With --compare: 0 no difference, 1 differences found, 2 the comparison could not be made.
 """
 
 
@@ -167,9 +171,13 @@ def list_hardware(argv):
     parser.add_argument("--mask", action="store_true", help="hide serial numbers and MAC addresses, exports included")
     parser.add_argument("-t", "--type", action="append", choices=tuple(hardware.KINDS), metavar="KIND",
                         help="only this kind, can be repeated: " + ", ".join(hardware.KINDS))
+    parser.add_argument("--compare", nargs="+", metavar=("OLD", "NEW"),
+                        help="compare an export with this computer, or with a second export (JSON or CSV)")
     add_exports(parser)
     args = parser.parse_args(argv)
     chosen, target = export_choice(args)
+    if args.compare:
+        return compare_hardware(args, chosen, target)
     library = sources.Library()
     results = hardware.inventory(library, args.type)
     if args.mask:
@@ -199,6 +207,50 @@ def list_hardware(argv):
             print(f"Names are missing: registry not installed ({', '.join(missing)}). Run: hwdict run update",
                   file=sys.stderr)
     return 0 if results else 1
+
+
+def compare_hardware(args, chosen, target):
+    if len(args.compare) > 2:
+        raise Usage("--compare takes one or two exports")
+    try:
+        sides = [compare.load(name) for name in args.compare]
+        if len(sides) == 1:
+            kinds = [k for k in hardware.KINDS if k in sides[0].kinds]
+            now = hardware.inventory(sources.Library(), args.type or kinds)
+            sides.append(compare.Inventory(now, set(args.type or kinds), "this computer", version=__version__))
+        elif args.type:
+            for side in sides:
+                side.kinds &= set(args.type)
+    except (compare.BadExport, hardware.NotLinux) as error:
+        raise Usage(str(error)) from error   # code 2: nothing was compared
+    if args.type:
+        sides[0].kinds &= set(args.type)
+    if not sides[0].kinds & sides[1].kinds:
+        raise Usage("nothing to compare: the two sides have no kind of component in common")
+    differences, unchanged, remarks = compare.compare(*sides, mask=args.mask)
+    context = new_context({"type": args.type, "format": chosen, "mask": args.mask},
+                          compared=[{"file": s.label, "generated_at": s.made, "version": s.version} for s in sides],
+                          unchanged=unchanged, remarks=remarks)
+    total = compare.counts(differences, unchanged)
+    when = [s.label + (f" ({s.made[:16].replace('T', ' ')})" if s.made else "") for s in sides]
+
+    def render(paint, width=None):
+        if chosen == "text":
+            return output.compare_text(differences, hardware.KINDS, f"From {when[0]} to {when[1]}", remarks, total,
+                                       paint, width)
+        if chosen == "md":
+            return output.as_md(differences, context, "Hardware comparison", total)
+        return output.render(chosen, differences, context, paint)
+
+    if target:
+        output.save(target, render(output.Paint(sys.stderr, "never")), args.force,
+                    context if chosen == "csv" else None)
+        if not args.quiet:
+            print(f"{total}\nWritten: {target} ({chosen}, {len(differences)} items)", file=sys.stderr)
+    elif not args.quiet:
+        width = shutil.get_terminal_size().columns if sys.stdout.isatty() else None
+        sys.stdout.write(render(output.Paint(sys.stdout, args.color), width))
+    return 1 if differences else 0
 
 
 def list_type(argv):

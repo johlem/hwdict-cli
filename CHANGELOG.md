@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.0 - 2026-12-31
+
+- Added: `hwdict list hardware --compare OLD` shows what was added, removed, replaced or changed since an export.
+- Added: `--compare OLD NEW` compares two exports, on any computer.
+
 ## 0.2.1 - 2026-12-31
 
 First corrections from a real computer.

@@ -1,6 +1,7 @@
 """Build the /sys and /proc of an invented computer: for the tests, and for the README images.
 
     python3 tests/fake_machine.py /tmp/machine
+    python3 tests/fake_machine.py /tmp/later --changed
     HWDICT_ROOT=/tmp/machine ./bin/hwdict list hardware
 """
 import struct
@@ -115,5 +116,27 @@ def build(root):
     return root
 
 
+def change(root):
+    """Six changes, as an audit would look for: used to test and to show --compare."""
+    root = Path(root)
+
+    def put(name, value):
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"{value}\n")
+    put("sys/class/dmi/id/bios_version", "1.50")
+    put("sys/block/nvme0n1/device/serial", "S7OTHER999")
+    put("sys/class/net/enx00000caabbcc/address", "00:00:0c:99:99:99")
+    put("sys/bus/pci/devices/0000:0b:00.0/device", "0x125c")
+    put("sys/class/power_supply/BAT0/type", "Absent")
+    for name, value in dict(idVendor="0781", idProduct="5581", manufacturer="SanDisk", product="Ultra",
+                            serial="USBNEW12345").items():
+        put(f"sys/bus/usb/devices/1-7/{name}", value)
+    put("sys/bus/usb/devices/1-7/1-7:1.0/bInterfaceClass", "08")
+
+
 if __name__ == "__main__":
-    print(build(sys.argv[1]))
+    build(sys.argv[1])
+    if "--changed" in sys.argv:
+        change(sys.argv[1])
+    print(sys.argv[1])
