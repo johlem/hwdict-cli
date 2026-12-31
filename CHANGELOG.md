@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0 - 2026-12-31
+
+- Added: chip markings. SPI NOR flash (Winbond, Macronix, GigaDevice and others), I2C and Microwire EEPROM, STM32, Espressif.
+- Added: `jedec:EF4018` decodes the identifier that a flash chip answers.
+- Added: a doubtful reading (`2SQ12BJV5Q`) is corrected when look-alike characters lead to a known reference, and marked as low confidence.
+
 ## 0.3.0 - 2026-12-31
 
 - Added: `hwdict list hardware --compare OLD` shows what was added, removed, replaced or changed since an export.

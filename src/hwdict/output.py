@@ -81,8 +81,13 @@ def text(results, paint, width=None, detailed=None):
             rows = [(k.replace("_", " "), str(v)) for k, v in r.fields.items() if v != ""]
             rows += [("source", source_line(r))] if r.source else []
             rows += [("confidence", r.confidence)] if r.confidence != "none" else []
-            lines += [f"           {paint.dim(f'{key:<15}')} {value}" for key, value in rows]
-            lines += [f"           {paint.dim(note)}" for note in r.notes]
+            room = max(width - 27, 20) if width else 10**6
+            for key, value in rows:
+                first, *rest = textwrap.wrap(value, room, break_on_hyphens=False) or [""]
+                lines.append(f"           {paint.dim(f'{key:<15}')} {first}")
+                lines += [f"           {'':<15} {line}" for line in rest]
+            lines += [f"           {paint.dim(line)}" for note in r.notes
+                      for line in textwrap.wrap(note, room + 16, break_on_hyphens=False)]
             lines.append("")
     else:
         size = max(len(r.input) for r in results)

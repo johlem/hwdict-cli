@@ -1,8 +1,8 @@
 # hwdict-cli
 
-`hwdict` looks up any hardware code from the terminal, offline first: MAC addresses, USB and PCI identifiers, EAN/UPC barcodes. It also lists every component of your own computer, and shows what changed since an earlier export. For inventories, audits and anyone holding a part with a number on it.
+`hwdict` looks up any hardware code from the terminal, offline first: MAC addresses, USB and PCI identifiers, chip markings, EAN/UPC barcodes. It also lists every component of your own computer, and shows what changed since an earlier export. For inventories, audits and anyone holding a part with a number on it.
 
-![hwdict demo: a MAC address gives Cisco, a PCI identifier gives an Intel network card, then five codes at once with one barcode error, and the differences between a computer and an earlier export](docs/images/demo.gif)
+![hwdict demo: a MAC address gives Cisco, a chip marking gives a Winbond flash memory with its pins, then five codes at once with one barcode error, and the differences between a computer and an earlier export](docs/images/demo.gif)
 
 - **One command, no type to choose.** Paste a code: hwdict recognises what it is.
 - **Offline and private.** Your codes never leave your machine. Only `hwdict run update` uses the network, to download public registries.
@@ -44,6 +44,10 @@ With Nix, update with `git pull` then `nix profile upgrade hwdict-cli`.
 
 ![Comparison with an earlier export: firmware changed, disk replaced by the same model with another serial number, network card replaced, battery removed, USB stick added](docs/images/compare.png)
 
+**A chip** · the lines read under a magnifier
+
+![Marking winbond 25Q128JVSQ 2423 decoded: SPI NOR flash of 16 MiB, 2.7 to 3.6 V, expected JEDEC identifier, usual pins and date code](docs/images/chip.png)
+
 **A pair of numbers** · USB and PCI are both searched, the exact match wins
 
 ![Result for 8086:15f3: Intel Ethernet Controller I225-V on PCI, with a note about the weaker USB reading](docs/images/pci.png)
@@ -52,7 +56,7 @@ With Nix, update with `git pull` then `nix profile upgrade hwdict-cli`.
 
 ![Five codes identified on one line each, including a barcode with a wrong check digit](docs/images/many.png)
 
-*Captured from hwdict 0.3.0 with real public registries. The computer in the inventory is invented (`tests/fake_machine.py`); typing is sped up.*
+*Captured from hwdict 0.4.0 with real public registries. The computer in the inventory is invented (`tests/fake_machine.py`); typing is sped up.*
 
 ## What it recognises
 
@@ -61,6 +65,7 @@ With Nix, update with `git pull` then `nix profile upgrade hwdict-cli`.
 | MAC | `00:00:0C:12:34:56`, `0000.0c12.3456`, `28-6F-B9` | manufacturer, block size, local or universal, unicast or multicast |
 | USB | `046d:c52b`, `usb:046d` | vendor and product |
 | PCI | `8086:15f3`, `8086:15f3:8086:0003`, a Linux `modalias` | vendor, device, board |
+| Chip | `25Q128JVSQ`, `"winbond 25Q128JVSQ 2423"`, `STM32F103C8T6`, `jedec:EF4018` | maker, function, size, voltage, usual pins, date |
 | EAN, UPC, GTIN | `4006381333931`, `978-0-306-40615-7` | check digit, GS1 prefix, books and in-store codes |
 
 ## List your own hardware
@@ -102,6 +107,20 @@ hwdict list hardware --compare before.json -o changes.md  # as a report
 - Drivers, battery wear and random Wi-Fi addresses are ignored: they move by themselves.
 - Exit code: `0` no difference, `1` differences, `2` the comparison could not be made.
 
+## Read a chip
+
+```sh
+hwdict "winbond 25Q128JVSQ 2423"   # every line of the chip, in quotes
+hwdict jedec:EF4018                # the identifier the flash answers (command 9Fh): does it agree?
+hwdict 2SQ12BJV5Q                  # doubtful reading: 5 or S, 8 or B, 0 or Q
+```
+
+Known families: SPI NOR flash (Winbond, Macronix, GigaDevice, Micron, ISSI, Infineon, XMC, Eon, Boya, Puya, Zbit, XTX, Fudan), I2C EEPROM `24C..`, Microwire EEPROM `93C..`, STM32 and Espressif.
+
+- The answer comes from the **naming rules** of the makers, not from a list of every chip: a reference that was never made can still be decoded. Confirm with the datasheet before you connect anything.
+- **Check the voltage first.** One letter separates a 3 V flash (`W25Q128JV`) from a 1.8 V one (`W25Q128JW`).
+- Codes of 2 or 3 characters on tiny parts are shared between makers. hwdict says so instead of guessing.
+
 ## Usage
 
 ```sh
@@ -138,7 +157,7 @@ Found a problem? Please report it privately: see [SECURITY.md](SECURITY.md).
 - A barcode gives its validity and the GS1 organisation that issued the number. It does **not** give the product name or the country of manufacture.
 - A comparison helps to find a change. No difference is not proof that nothing was touched.
 - An inventory shows what each device **says** it is. A malicious USB device can claim to be a keyboard from a known brand.
-- FRU numbers and chip markings are not supported yet.
+- FRU numbers are not supported yet.
 
 ## Contributing
 

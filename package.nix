@@ -14,7 +14,7 @@ python3Packages.buildPythonApplication {
   unittestFlags = [ "-s" "tests" ];
   pythonImportsCheck = [ "hwdict" ];
   meta = {
-    description = "Look up any hardware code, offline first: MAC, USB, PCI, EAN";
+    description = "Look up any hardware code, offline first: MAC, USB, PCI, chips, EAN";
     homepage = "https://github.com/johlem/hwdict-cli";
     license = lib.licenses.asl20;
     mainProgram = "hwdict";

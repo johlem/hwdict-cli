@@ -19,6 +19,7 @@ hwdict: look up any hardware code, offline first.
 Examples:
   hwdict 00:00:0C:12:34:56                 one code, every detail
   hwdict 046d:c52b 4006381333931           several codes, one line each
+  hwdict "winbond 25Q128JVSQ 2423"         the lines engraved on a chip
   hwdict --input codes.txt -o report.csv   a whole file, exported
   hwdict list hardware --mask              this computer, without serial numbers
   hwdict list hardware --compare old.json  what changed since that export
@@ -34,7 +35,7 @@ Commands:
 
 Options for codes:
   -i, --input FILE         read codes from a file, one per line (- for stdin)
-  -t, --type TYPE          force the type: mac, usb, pci or ean
+  -t, --type TYPE          force the type: mac, usb, pci, chip or ean
 
 Options for list hardware:
       --mask               hide serial numbers and MAC addresses, on screen and in exports
@@ -162,6 +163,10 @@ def show_code(argv):
         tty = sys.stdout.isatty()
         width = shutil.get_terminal_size().columns if tty else None
         sys.stdout.write(output.render(chosen, results, context, output.Paint(sys.stdout, args.color), width))
+    words = [c for c in args.codes if c != "-"]
+    if not args.quiet and 1 < len(words) <= 5 and any(r.type == "chip" for r in results) \
+            and any(r.status == "unrecognised" for r in results):
+        print(f'Several lines engraved on one chip? Keep them together: hwdict "{clean(" ".join(words))}"', file=sys.stderr)
     return output.exit_code(results)
 
 

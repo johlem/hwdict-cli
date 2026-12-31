@@ -143,6 +143,73 @@ class Ean(Base):
         self.assertTrue(all(r.type in ("ean", "mac") for r in identify(body + str(ean.check_digit(body)), self.library)))
 
 
+class Chip(Base):
+    def test_flash_markings(self):
+        cases = {"25Q128JVSQ": ("Winbond", "128 Mbit = 16 MiB (16777216 bytes)", "EF 40 18"),
+                 "25Q128JVSM": ("Winbond", "128 Mbit = 16 MiB (16777216 bytes)", "EF 70 18"),
+                 "W25Q80DVSNIG": ("Winbond", "8 Mbit = 1 MiB (1048576 bytes)", "EF 40 14"),
+                 "GD25Q64CSIG": ("GigaDevice", "64 Mbit = 8 MiB (8388608 bytes)", "C8 40 17"),
+                 "MX25L4006E": ("Macronix", "4 Mbit = 512 KiB (524288 bytes)", "C2 ...")}
+        for code, expected in cases.items():
+            fields = self.one(code).fields
+            self.assertEqual((fields["maker"], fields["capacity"], fields["expected_jedec"]), expected, code)
+
+    def test_512_is_not_always_megabits(self):
+        sizes = {"GD25Q512": "512 Kbit", "GD25B512MF": "512 Mbit", "IS25LP512E": "512 Kbit", "IS25LP512MG": "512 Mbit",
+                 "MX25L512E": "512 Kbit", "MX25L51245G": "512 Mbit", "W25Q512JV": "512 Mbit"}
+        for code, size in sizes.items():
+            self.assertTrue(self.one(code).fields["capacity"].startswith(size + " ="), code)
+
+    def test_low_voltage_parts_carry_a_warning(self):
+        for code in ("W25Q64JWSSIQ", "MX25U6435F", "GD25LQ64C", "IS25WP064A"):
+            self.assertIn("1.8 V part", self.one(code).notes[0], code)
+        self.assertNotIn("1.8 V part", " ".join(self.one("25Q128JVSQ").notes))
+
+    def test_shared_name_needs_the_logo(self):
+        self.assertEqual((self.one("25Q64CSIG").status, self.one("25Q32").status), ("partial", "partial"))
+        self.assertEqual(self.one("GigaDevice 25Q64CSIG").fields["maker"], "GigaDevice")
+
+    def test_date_code(self):
+        self.assertIn("week 23 of 2024", self.one("winbond 25Q128JVSQ 2423").fields["date_code"])
+        self.assertNotIn("date_code", self.one("winbond 25Q128JVSQ 2499").fields)
+
+    def test_eeprom_and_microcontrollers(self):
+        self.assertIn("32768 bytes", self.one("AT24C256").fields["capacity"])
+        self.assertIn("256 bytes", self.one("24C02").fields["capacity"])
+        for code in ("STM32F103C8T6", "STM32F103 C8T6 991KA"):
+            fields = self.one(code).fields
+            self.assertEqual((fields["core"], fields["flash"], fields["package"], fields["temperature"]),
+                             ("Cortex-M3", "64 KiB", "LQFP 48 pins", "-40 to 85 °C"))
+        self.assertEqual(self.one("STM32WB55RGV6").status, "decoded")
+        self.assertIn("RISC-V", self.one("ESP32-C3FH4").fields["features"])
+        self.assertIn("ESP8266", self.one("ESP-WROOM-02").summary)
+
+    def test_jedec_identifier(self):
+        found = self.one("jedec:EF 40 18")
+        self.assertEqual((found.summary, found.code), ("Winbond, flash 128 Mbit", "EF 40 18"))
+        for code, size in (("c22538", 128), ("9d6020", 512), ("ef4021", 1024)):
+            self.assertIn(f"flash {size} Mbit", self.one("jedec:" + code).summary)
+        self.assertNotIn("capacity", self.one("jedec:1f4501").fields)   # Atmel counts differently
+        self.assertEqual(self.one("jedec:004018").status, "partial")
+
+    def test_doubtful_reading_is_said_to_be_doubtful(self):
+        found = self.one("2SQ12BJV5Q")
+        self.assertEqual((found.status, found.confidence, found.fields["read_as"]), ("partial", "low", "25Q128JVSQ"))
+
+    def test_short_codes_are_not_guessed(self):
+        for code in ("1A", "1AM", "A7"):
+            found = self.one(code)
+            self.assertEqual(found.status, "unrecognised")
+            self.assertIn("shared between makers", found.notes[0])
+
+    def test_words_and_noise_are_not_chips(self):
+        for code in ("hello", "winbond", "0OQ1I5S8B2Z6G0OQ1I", "25Q", "STM32", "jedec:12", "25Q999JVSQ"):
+            self.assertEqual(identify(code, self.library)[0].status, "unrecognised", code)
+
+    def test_forgotten_quotes(self):
+        self.assertIn('hwdict "winbond 25Q128JVSQ 2423"', run("winbond", "25Q128JVSQ", "2423")[2])
+
+
 class NoRegistry(unittest.TestCase):
     def test_not_checked_is_never_not_found(self):
         with tempfile.TemporaryDirectory() as empty, mock.patch.dict(os.environ, {"HWDICT_DATA_DIR": empty}):
