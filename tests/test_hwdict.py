@@ -13,8 +13,10 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(ROOT / "tests"))
 
-from hwdict import cli, ean, sources  # noqa: E402
+import fake_machine  # noqa: E402
+from hwdict import cli, ean, hardware, sources  # noqa: E402
 from hwdict.lookup import identify  # noqa: E402
 
 DATA = str(ROOT / "tests" / "data")   # invented companies, not extracts of the real registries
@@ -244,6 +246,97 @@ class Cli(unittest.TestCase):
     def test_status_and_doctor(self):
         self.assertEqual(run("show", "status")[0], 0)
         self.assertEqual(run("doctor")[0], 1)   # the test registries are far too small
+
+
+class Hardware(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.folder = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.folder.cleanup)
+        cls.root = str(fake_machine.build(Path(cls.folder.name, "machine")))
+
+    def run_it(self, *argv, root=None):
+        return run("list", "hardware", *argv, env={"HWDICT_ROOT": root or self.root})
+
+    def items(self, *argv):
+        code, out, _ = self.run_it("--json", *argv)
+        self.assertEqual(code, 0)
+        return {r["input"]: r for r in json.loads(out)["results"]}
+
+    def test_every_kind_is_read(self):
+        items = self.items()
+        self.assertEqual({r["type"] for r in items.values()}, set(hardware.KINDS))
+        expected = {"computer": "Example Computers Workstation 14", "tpm0": "TPM 2.0",
+                    "cpu0": "AMD Ryzen 7 9800X3D 8-Core Processor", "DIMM_A2": "Crucial CP32G56C46U5",
+                    "nvme0n1": "Samsung SSD 990 PRO 2TB", "DP-1": "DELL U2724DE", "BAT0": "Example Cells EC-57",
+                    "1-4": "Example Keys Security Key"}
+        self.assertEqual({k: items[k]["summary"] for k in expected}, expected)
+
+    def test_details(self):
+        items = self.items()
+        self.assertEqual((items["cpu0"]["fields"]["cores"], items["cpu0"]["fields"]["threads"]), (8, 16))
+        self.assertEqual(items["DIMM_A2"]["fields"]["size"], "32 GiB")
+        self.assertEqual(items["DIMM_A2"]["fields"]["technology"], "DDR5 DIMM")
+        self.assertEqual(items["DP-1"]["fields"]["resolution"], "2560x1440")
+        self.assertEqual(items["BAT0"]["fields"]["health"], "91 % of the original capacity")
+        self.assertNotIn("version", items["computer"]["fields"])   # "Default string" is a placeholder
+
+    def test_pci_names_with_letters_in_the_number(self):
+        card = self.items()["0000:0b:00.0"]
+        self.assertEqual((card["summary"], card["fields"]["class"], card["fields"]["driver"]),
+                         ("Example Silicon, Example Network Card", "Ethernet controller", "igc"))
+
+    def test_what_is_not_hardware_is_left_out(self):
+        items = self.items()
+        for name in ("lo", "loop0", "HDMI-A-1", "DIMM_B2", "1-4:1.0"):
+            self.assertNotIn(name, items)
+
+    def test_everything_is_shown_by_default(self):
+        out = self.run_it()[1]
+        for secret in fake_machine.SECRETS:
+            self.assertIn(secret, out)
+
+    def test_mask_hides_every_secret_in_every_export(self):
+        with tempfile.TemporaryDirectory() as folder:
+            screens = [self.run_it("--mask")[1]]
+            for extension in ("json", "csv", "md", "txt"):
+                target = Path(folder, "r." + extension)
+                code, _, err = self.run_it("--mask", "-o", str(target))
+                self.assertEqual(code, 0)
+                self.assertNotIn("Add --mask", err)
+                screens.append(target.read_text())
+            for content in screens:
+                for secret in fake_machine.SECRETS:
+                    self.assertNotIn(secret.lower(), content.lower())
+                self.assertIn("Samsung SSD 990 PRO 2TB", content)
+                self.assertIn("00:00:0c:xx:xx:xx", content.replace("\\", ""))
+
+    def test_export_with_secrets_warns(self):
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertIn("Add --mask", self.run_it("-o", str(Path(folder, "r.json")))[2])
+
+    def test_selection(self):
+        self.assertEqual({r["type"] for r in self.items("-t", "disk", "--type", "cpu").values()}, {"disk", "cpu"})
+        self.assertEqual(run("list", "hardware", "-t", "printer")[0], 2)
+
+    def test_not_linux(self):
+        with tempfile.TemporaryDirectory() as empty:
+            code, out, err = self.run_it(root=empty)
+            self.assertEqual((code, out), (1, ""))
+            self.assertIn("Linux only", err)
+
+    def test_broken_files_never_crash(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = fake_machine.build(Path(folder, "m"))
+            table = root / "sys/firmware/dmi/tables/DMI"
+            whole = table.read_bytes()
+            for cut in range(0, len(whole), 7):
+                table.write_bytes(whole[:cut])
+                self.assertEqual(self.run_it("-t", "memory", root=str(root))[0], 0)
+            for path in [p for p in root.rglob("*") if p.is_file()]:
+                path.write_bytes(b"\xff\x1b[31m\x00" * 40)
+            code, out, _ = self.run_it(root=str(root))
+            self.assertNotIn("\x1b", out)
 
 
 if __name__ == "__main__":

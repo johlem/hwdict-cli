@@ -7,7 +7,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from . import __version__, output, sources
+from . import __version__, hardware, output, sources
 from .lookup import TYPES, identify
 from .model import clean
 
@@ -20,10 +20,12 @@ Examples:
   hwdict 00:00:0C:12:34:56                 one code, every detail
   hwdict 046d:c52b 4006381333931           several codes, one line each
   hwdict --input codes.txt -o report.csv   a whole file, exported
+  hwdict list hardware --mask              this computer, without serial numbers
 
 Commands:
   hwdict CODE...           short for: hwdict show code CODE...
   hwdict list type         kinds of codes accepted, with an example of each
+  hwdict list hardware     every component of this computer (Linux)
   hwdict show code CODE... identify one or more codes
   hwdict show status       registries installed, their date and origin
   hwdict run update        download the registries (the only command that uses the network)
@@ -32,6 +34,13 @@ Commands:
 Options for codes:
   -i, --input FILE         read codes from a file, one per line (- for stdin)
   -t, --type TYPE          force the type: mac, usb, pci or ean
+
+Options for list hardware:
+      --mask               hide serial numbers and MAC addresses, on screen and in exports
+  -t, --type KIND          only one kind (can be repeated): system, cpu, memory, disk, display,
+                           network, battery, pci or usb
+
+Exports, for codes and for list hardware:
       --json               same as --format json
       --format FORMAT      text, json, csv or md (default: text, or the extension of --output)
   -o, --output FILE        write to a file instead of the screen
@@ -88,16 +97,15 @@ def read_codes(names, path):
     return codes
 
 
-def show_code(argv):
-    parser = common("show code", "Identify hardware codes.", "hwdict show code 046d:c52b --json")
-    parser.add_argument("codes", nargs="*", metavar="CODE")
-    parser.add_argument("-i", "--input", metavar="FILE", help="one code per line, - for stdin")
-    parser.add_argument("-t", "--type", choices=tuple(TYPES), help="force the type")
+def add_exports(parser):
     parser.add_argument("--json", action="store_true", help="same as --format json")
     parser.add_argument("--format", choices=output.FORMATS, help="default: text")
     parser.add_argument("-o", "--output", metavar="FILE", help="write to a file")
     parser.add_argument("--force", action="store_true", help="replace an existing file")
-    args = parser.parse_intermixed_args(argv)
+
+
+def export_choice(args):
+    """Return (format, file or None)."""
     if args.json and args.format not in (None, "json"):
         raise Usage(f"--json and --format {args.format} contradict each other")
     chosen = "json" if args.json else args.format
@@ -106,23 +114,38 @@ def show_code(argv):
         chosen = output.EXTENSIONS.get(target.suffix.lower())
         if not chosen:
             raise Usage(f"unknown extension {target.suffix or '(none)'}: use .txt, .json, .csv or .md, or add --format")
-    chosen = chosen or "text"
+    return chosen or "text", target
+
+
+def new_context(options, **more):
+    return {"tool": "hwdict", "version": __version__,
+            "generated_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+            "options": options, **more, "complete": True}
+
+
+def show_code(argv):
+    parser = common("show code", "Identify hardware codes.", "hwdict show code 046d:c52b --json")
+    parser.add_argument("codes", nargs="*", metavar="CODE")
+    parser.add_argument("-i", "--input", metavar="FILE", help="one code per line, - for stdin")
+    parser.add_argument("-t", "--type", choices=tuple(TYPES), help="force the type")
+    add_exports(parser)
+    args = parser.parse_intermixed_args(argv)
+    chosen, target = export_choice(args)
     codes = read_codes(args.codes, args.input)
     if not codes:
         raise Usage("no code given")
     # "hwdict show statu" or "hwdict docter": a word, not a code.
     if len(codes) == 1 and not args.input and codes[0].isalpha():
-        near = difflib.get_close_matches(codes[0].lower(), COMMANDS + ("status", "update", "type"), 1, 0.7)
+        near = difflib.get_close_matches(codes[0].lower(), COMMANDS + ("status", "update", "type", "hardware"), 1, 0.7)
         if near:
-            full = {"status": "show status", "update": "run update", "type": "list type"}.get(near[0], near[0])
+            full = {"status": "show status", "update": "run update", "type": "list type",
+                    "hardware": "list hardware"}.get(near[0], near[0])
             raise Usage(f"unknown command {codes[0]!r}. Did you mean: hwdict {full}")
 
     library, results = sources.Library(), []
     for code in codes:
         results += identify(code, library, args.type)
-    context = {"tool": "hwdict", "version": __version__,
-               "generated_at": datetime.now().astimezone().isoformat(timespec="seconds"),
-               "options": {"type": args.type, "format": chosen}, "codes": len(codes), "complete": True}
+    context = new_context({"type": args.type, "format": chosen}, codes=len(codes))
     if args.verbose:
         for key, registry in library._open.items():
             print(f"{key}: {registry.path if registry else 'not installed'}", file=sys.stderr)
@@ -136,6 +159,46 @@ def show_code(argv):
         width = shutil.get_terminal_size().columns if tty else None
         sys.stdout.write(output.render(chosen, results, context, output.Paint(sys.stdout, args.color), width))
     return output.exit_code(results)
+
+
+def list_hardware(argv):
+    parser = common("list hardware", "List every component of this computer. Linux only, nothing is changed.",
+                    "hwdict list hardware --mask -o computer.json")
+    parser.add_argument("--mask", action="store_true", help="hide serial numbers and MAC addresses, exports included")
+    parser.add_argument("-t", "--type", action="append", choices=tuple(hardware.KINDS), metavar="KIND",
+                        help="only this kind, can be repeated: " + ", ".join(hardware.KINDS))
+    add_exports(parser)
+    args = parser.parse_args(argv)
+    chosen, target = export_choice(args)
+    library = sources.Library()
+    results = hardware.inventory(library, args.type)
+    if args.mask:
+        hardware.mask(results)
+    context = new_context({"type": args.type, "format": chosen, "mask": args.mask})
+    missing = [key for key in ("oui", "pci", "usb") if key in library._open and not library._open[key]]
+
+    def render(paint, width=None):
+        if chosen == "text":
+            return output.hardware_text(results, hardware.KINDS, paint, width)
+        if chosen == "md":
+            return output.as_md(results, context, "Hardware inventory", f"{len(results)} items")
+        return output.render(chosen, results, context, paint)
+
+    if target:
+        output.save(target, render(output.Paint(sys.stderr, "never")), args.force,
+                    context if chosen == "csv" else None)
+        if not args.quiet:
+            print(f"Written: {target} ({chosen}, {len(results)} items)", file=sys.stderr)
+    elif not args.quiet:
+        width = shutil.get_terminal_size().columns if sys.stdout.isatty() else None
+        sys.stdout.write(render(output.Paint(sys.stdout, args.color), width))
+    if not args.quiet:
+        if not args.mask and hardware.has_secrets(results) and (target or not sys.stdout.isatty()):
+            print("This report holds serial numbers or MAC addresses. Add --mask before sharing it.", file=sys.stderr)
+        if missing:
+            print(f"Names are missing: registry not installed ({', '.join(missing)}). Run: hwdict run update",
+                  file=sys.stderr)
+    return 0 if results else 1
 
 
 def list_type(argv):
@@ -256,7 +319,7 @@ def dispatch(argv):
     if verb == "doctor":
         return doctor(argv[1:])
     if verb in ("list", "show", "run"):
-        table = {"list": {"type": list_type}, "show": {"code": show_code, "status": show_status},
+        table = {"list": {"type": list_type, "hardware": list_hardware}, "show": {"code": show_code, "status": show_status},
                  "run": {"update": run_update}}[verb]
         name = argv[1] if len(argv) > 1 else ""
         if name in table:
@@ -277,7 +340,7 @@ def main(argv=None):
     except Usage as error:
         fail(f"{error}\n  Help: hwdict --help")
         return 2
-    except sources.SourceError as error:
+    except (sources.SourceError, hardware.NotLinux) as error:
         fail(str(error))
         return 1
     except KeyboardInterrupt:

@@ -1,8 +1,8 @@
 # hwdict-cli
 
-`hwdict` looks up any hardware code from the terminal, offline first: MAC addresses, USB and PCI identifiers, EAN/UPC barcodes. For inventories, audits and anyone holding a part with a number on it.
+`hwdict` looks up any hardware code from the terminal, offline first: MAC addresses, USB and PCI identifiers, EAN/UPC barcodes. It also lists every component of your own computer. For inventories, audits and anyone holding a part with a number on it.
 
-![hwdict demo: a MAC address gives Cisco, a PCI identifier gives an Intel network card, then five codes at once with one barcode error, and an export to CSV](docs/images/demo.gif)
+![hwdict demo: a MAC address gives Cisco, a PCI identifier gives an Intel network card, then five codes at once with one barcode error, and the disks, display and network card of a computer with serial numbers masked](docs/images/demo.gif)
 
 - **One command, no type to choose.** Paste a code: hwdict recognises what it is.
 - **Offline and private.** Your codes never leave your machine. Only `hwdict run update` uses the network, to download public registries.
@@ -36,15 +36,19 @@ With Nix, update with `git pull` then `nix profile upgrade hwdict-cli`.
 
 ![Result for the MAC address 00:00:0C:12:34:56: Cisco Systems, block MA-L, postal address, source oui.txt, confidence high](docs/images/mac.png)
 
+**Your computer** · `hwdict list hardware --mask`
+
+![Inventory of a computer in sections: computer, processor, memory, disks, displays, network, battery, PCI and USB, with serial numbers and MAC addresses masked](docs/images/hardware.png)
+
 **A pair of numbers** · USB and PCI are both searched, the exact match wins
 
 ![Result for 8086:15f3: Intel Ethernet Controller I225-V on PCI, with a note about the weaker USB reading](docs/images/pci.png)
 
-**Several codes** · one line each, then an export
+**Several codes** · one line each
 
-![Five codes identified on one line each, including a barcode with a wrong check digit, then a CSV export of three codes](docs/images/many.png)
+![Five codes identified on one line each, including a barcode with a wrong check digit](docs/images/many.png)
 
-*Captured from hwdict 0.1.0 with real public registries. Nothing is simulated; typing is sped up.*
+*Captured from hwdict 0.2.0 with real public registries. The computer in the inventory is invented (`tests/fake_machine.py`); typing is sped up.*
 
 ## What it recognises
 
@@ -54,6 +58,23 @@ With Nix, update with `git pull` then `nix profile upgrade hwdict-cli`.
 | USB | `046d:c52b`, `usb:046d` | vendor and product |
 | PCI | `8086:15f3`, `8086:15f3:8086:0003`, a Linux `modalias` | vendor, device, board |
 | EAN, UPC, GTIN | `4006381333931`, `978-0-306-40615-7` | check digit, GS1 prefix, books and in-store codes |
+
+## List your own hardware
+
+```sh
+hwdict list hardware                        # everything, with serial numbers and MAC addresses
+hwdict list hardware --mask                 # the same, safe to share
+hwdict list hardware --mask -o computer.json
+hwdict list hardware -t disk -t usb         # only some kinds
+```
+
+**`--mask` works on screen and in every export.** Serial numbers disappear. A MAC address keeps its first half, which names the maker and not your machine. Without `--mask`, hwdict warns you when it writes a report that holds them. The host name and the user name are never read.
+
+Linux only. It reads `/sys` and `/proc`, and changes nothing. Memory modules and the serial number of the computer are readable by root only: without root they are shown as "not checked". To include them:
+
+```sh
+sudo "$(command -v hwdict)" list hardware
+```
 
 ## Usage
 
@@ -89,6 +110,7 @@ Found a problem? Please report it privately: see [SECURITY.md](SECURITY.md).
 
 - A MAC address names the maker of the **network interface**, not always the brand of the product, and it can be changed by software.
 - A barcode gives its validity and the GS1 organisation that issued the number. It does **not** give the product name or the country of manufacture.
+- An inventory shows what each device **says** it is. A malicious USB device can claim to be a keyboard from a known brand.
 - FRU numbers and chip markings are not supported yet.
 
 ## Contributing

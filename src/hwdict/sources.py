@@ -63,7 +63,11 @@ def search_dirs():
     """HWDICT_DATA_DIR, when set, is the only place read."""
     if os.environ.get("HWDICT_DATA_DIR"):
         return [cache_dir()]
-    return [cache_dir()] + [Path(d).expanduser() for d in SYSTEM_DIRS]
+    folders = [cache_dir()]
+    if hasattr(os, "geteuid") and os.geteuid() == 0 and os.environ.get("SUDO_USER"):
+        # Under sudo, read the registries that the user already downloaded.
+        folders.append(Path("~" + os.environ["SUDO_USER"]).expanduser() / ".cache" / "hwdict")
+    return folders + [Path(d).expanduser() for d in SYSTEM_DIRS]
 
 
 def locate(key):
@@ -125,6 +129,19 @@ class Registry:
                 break
             address.append(" ".join(line.split()))
         return clean(_TXT_ROW.match(lines[0]).group(2)), clean(", ".join(address))
+
+    def classes(self):
+        """{'02': 'Network controller', '0200': 'Ethernet controller'}, from the end of usb.ids or pci.ids."""
+        table, current = {}, None
+        for line in self.text.splitlines():
+            if match := re.match(r"C ([0-9a-fA-F]{2})  (.+)", line):
+                current = match[1].lower()
+                table[current] = clean(match[2])
+            elif current and (match := re.match(r"\t([0-9a-fA-F]{2})  (.+)", line)):
+                table[current + match[1].lower()] = clean(match[2])
+            elif line and not line.startswith(("\t", "#")):
+                current = None
+        return table
 
     def vendor(self, vendor_id):
         """(name, {device: name}, {(device, subvendor, subdevice): name}) or None."""

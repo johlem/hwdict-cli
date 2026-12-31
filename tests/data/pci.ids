@@ -4,3 +4,8 @@
 		2222 0009  Beta Board
 2222  Beta PCI
 ffff  Last Vendor
+8086  Example Silicon
+	15f3  Example Network Card
+
+C 02  Network controller
+	00  Ethernet controller

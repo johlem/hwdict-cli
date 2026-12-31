@@ -24,6 +24,7 @@ guaranteed response time and no paid bounty. Reporters are credited in the advis
 
 - a registry file or a code that runs commands, writes outside its folder or drives the terminal;
 - a download accepted without HTTPS, or a broken file replacing a good one;
+- a serial number or MAC address that survives `--mask`;
 - a CSV export that runs a formula in a spreadsheet.
 
 ## Out of scope

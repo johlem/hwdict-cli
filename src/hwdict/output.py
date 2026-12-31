@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import sys
+import textwrap
 import time
 from collections import Counter
 
@@ -91,6 +92,41 @@ def text(results, paint, width=None, detailed=None):
     return "\n".join(lines + [count_line(results)]) + "\n"
 
 
+def hardware_text(results, titles, paint, width=None):
+    """One section per kind. Identical PCI and USB lines are shown once, with their number."""
+    lines = []
+    for kind, title in titles.items():
+        rows = {}
+        for r in (r for r in results if r.type == kind):
+            fields = {k: v for k, v in r.fields.items() if k not in ("class", "board_vendor", "board", "driver")}
+            if fields.get("device_says", "").lower() == r.summary.lower():
+                del fields["device_says"]
+            details = [str(v) if k in ("size", "technology", "resolution", "health", "mac", "functions")
+                       else f"{k.replace('_', ' ')} {v}" for k, v in fields.items()]
+            place = ":".join(r.code.split(":")[:2]) if kind in ("pci", "usb") else r.input
+            name = f"{r.fields['class']}: {r.summary}" if r.fields.get("class") else r.summary
+            key = (r.status, place, name, ", ".join(details), tuple(r.notes))
+            rows[key] = rows.get(key, 0) + 1
+        if not rows:
+            continue
+        lines += [paint.bold(title), ""]
+        size = min(max(len(key[1]) for key in rows), 18)
+        for (status, place, name, details, notes), count in rows.items():
+            name += f"  (x{count})" if count > 1 else ""
+            room = max(width - size - 6, 20) if width else 10**6
+            wrap = lambda text: textwrap.wrap(text, room, break_on_hyphens=False) or [""]  # noqa: E731
+            first, *rest = wrap(name)
+            lines.append(f"  {paint.state(status)} {place:<{size}}  {first}")
+            lines += [f"    {'':<{size}}  {line}" for line in rest]
+            lines += [f"    {'':<{size}}  {paint.dim(line)}" for text in (details, *notes) if text for line in wrap(text)]
+        lines.append("")
+    if not results:
+        return "Nothing found for this selection.\n"
+    counts = Counter(STATES[r.status][4] for r in results)
+    lines.append(f"{len(results)} item{'s' if len(results) != 1 else ''}: " + ", ".join(f"{n} {word}" for word, n in counts.items()))
+    return "\n".join(lines) + "\n"
+
+
 def as_json(results, context):
     body = {**context, "count": len(results), "results": [r.as_dict() for r in results]}
     return json.dumps(body, ensure_ascii=False, indent=2) + "\n"
@@ -115,13 +151,13 @@ def as_csv(results):
     return out.getvalue()
 
 
-def as_md(results, context):
+def as_md(results, context, title="hwdict report", count=None):
     def cell(value):
         for char in "\\|*_`<>[]":
             value = value.replace(char, "\\" + char)
         return value
-    lines = ["# hwdict report", "",
-             f"{context['tool']} {context['version']}, {context['generated_at']}. {count_line(results)}.", "",
+    lines = [f"# {title}", "",
+             f"{context['tool']} {context['version']}, {context['generated_at']}. {count or count_line(results)}.", "",
              "| " + " | ".join(HEAD) + " |", "|" + "---|" * len(HEAD)]
     lines += ["| " + " | ".join(cell(c) for c in _flat(r)) + " |" for r in results]
     return "\n".join(lines) + "\n"
