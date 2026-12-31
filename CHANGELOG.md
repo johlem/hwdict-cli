@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.1 - 2026-12-31
+
+First corrections from a real computer.
+
+- Fixed: a disk behind a USB adapter had its model name cut in two.
+- Fixed: the PCI address of internal USB hubs was taken for a serial number.
+- Added: the factory address of a Wi-Fi card, which names its maker when the current address is random.
+- Added: the network card model, the USB connection of a disk, and the company a USB number is registered to.
+- Changed: PCI bridges and bus controllers have their own section, after the devices.
+
 ## 0.2.0 - 2026-12-31
 
 - Added: `hwdict list hardware`, every component of the computer (Linux).

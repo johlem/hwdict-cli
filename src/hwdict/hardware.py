@@ -10,7 +10,7 @@ from .model import Result, clean
 
 KINDS = {"system": "Computer", "cpu": "Processor", "memory": "Memory", "disk": "Disks", "display": "Displays",
          "network": "Network interfaces", "battery": "Batteries", "pci": "PCI devices", "usb": "USB devices"}
-SECRET_FIELDS = ("serial", "mac")
+SECRET_FIELDS = ("serial", "mac", "factory_mac")
 MASK = "(masked)"
 ROOT_HINT = 'Only root can read this. Run: sudo "$(command -v hwdict)" list hardware'
 # Text left by manufacturers who did not fill in the field.
@@ -135,8 +135,7 @@ def system(files, _):
                    date=get("bios_date"))
     for chip in files.folder("/sys/class/tpm"):
         major = files.text(chip / "tpm_version_major")
-        yield item("system", chip.name, f"TPM {major}.0" if major == "2" else join("TPM", major),
-                   description=files.value(chip / "device/description"))
+        yield item("system", chip.name, f"TPM {major}.0" if major == "2" else join("TPM", major))
 
 
 def cpu(files, _):
@@ -218,6 +217,10 @@ def disk(files, _):
             continue   # loop, zram, RAID and encrypted volumes are not hardware
         model = files.value(device / "model") or files.value(device / "name")
         maker = files.value(device / "vendor")
+        raw = files.data(device / "vendor", 64).split(b"\n")[0]
+        if model and len(raw) == 8 and raw[-1:] not in (b" ", b"") and maker.isupper() and any(map(str.isdigit, maker)):
+            # USB adapters cut a long model name after 8 characters: CT2000P3 + PSSD8.
+            maker, model = "", maker + model
         # Without a real vendor, the kernel gives the bus (ATA) or a PCI number.
         maker = "" if maker in ("ATA", "USB") or maker.startswith("0x") else maker
         serial = files.value(device / "serial") or files.value(block / "serial")
@@ -235,6 +238,7 @@ def disk(files, _):
             kind = "virtual disk"
         yield item("disk", block.name, brand(maker, model) or f"Unnamed {kind}", "found" if model else "partial",
                    size=size(sectors * 512) if sectors else "", technology=kind,
+                   connection="USB" if "/usb" in os.path.realpath(block) else "",
                    removable="yes" if files.text(block / "removable") == "1" else "",
                    firmware=files.value(device / "firmware_rev") or files.value(device / "rev"), serial=serial)
 
@@ -270,9 +274,17 @@ def network(files, library):
         if not digits:
             yield item("network", link.name, "Interface without a MAC address", "partial", **base)
             continue
-        found = mac.lookup(address, digits, library)
+        # Wi-Fi often uses a random address: the factory one, kept by the driver, names the maker.
+        factory = files.text(link / "phy80211/macaddress").lower()
+        factory = factory if factory != address and mac.parse(factory) else ""
+        found = mac.lookup(factory or address, mac.parse(factory) or digits, library)
+        parts = [files.text(link / "device" / name).lower().removeprefix("0x") for name in ("vendor", "device")]
+        if all(re.fullmatch(r"[0-9a-f]{4}", p) for p in parts):
+            card = _registry_item("pci", link.name, parts, library)
+            base["adapter"] = card.summary if card.status == "found" else ""
         result = item("network", link.name, found.summary, found.status, found.source, found.confidence,
-                      mac=address, scope=found.fields.get("scope"), **base)
+                      mac=address, factory_mac=factory,
+                      scope=mac.lookup(address, digits, library).fields.get("scope"), **base)
         result.source_date = found.source_date
         yield result
 
@@ -319,13 +331,18 @@ def usb(files, library):
             continue   # an interface, not a device
         result = _registry_item("usb", device.name, parts, library)
         says = brand(files.value(device / "manufacturer"), files.value(device / "product"))
+        serial = files.value(device / "serial")
+        if parts[0] == "1d6b":
+            says = serial = ""   # a hub made by the kernel: its "serial" is a PCI address
         if result.status != "found" and says:
+            vendor = registry.vendor(parts[0]) if registry else None
+            result.fields["registered_to"] = vendor[0] if vendor else ""
             result.summary, result.confidence = says, "medium"
             result.status, result.source, result.source_date = "found", "reported by the device", ""
         functions = {files.text(part / "bInterfaceClass").lower()
                      for part in device.glob(f"{glob_escape(device.name)}:*")}
         result.fields.update(device_says=says, functions=", ".join(sorted(
-            classes.get(f, f"class {f}") for f in functions if f)), serial=files.value(device / "serial"))
+            classes.get(f, f"class {f}") for f in functions if f)), serial=serial)
         yield result
 
 
@@ -374,9 +391,9 @@ def mask(results):
             if not value or value.startswith("not checked"):
                 continue
             # A MAC address keeps its first half: it names the maker, not the machine.
-            shown = f"{value[:8]}:xx:xx:xx" if name == "mac" and len(value) == 17 else MASK
+            shown = f"{value[:8]}:xx:xx:xx" if name.endswith("mac") and len(value) == 17 else MASK
             secrets.add((value, shown))
-            if name == "mac":
+            if name.endswith("mac"):
                 secrets.add((value.replace(":", ""), MASK))   # interface names such as enx001122334455
             result.fields[name] = shown
     # Longest first, and nothing so short that it would match ordinary words.

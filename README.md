@@ -2,7 +2,7 @@
 
 `hwdict` looks up any hardware code from the terminal, offline first: MAC addresses, USB and PCI identifiers, EAN/UPC barcodes. It also lists every component of your own computer. For inventories, audits and anyone holding a part with a number on it.
 
-![hwdict demo: a MAC address gives Cisco, a PCI identifier gives an Intel network card, then five codes at once with one barcode error, and the disks, display and network card of a computer with serial numbers masked](docs/images/demo.gif)
+![hwdict demo: a MAC address gives Cisco, a PCI identifier gives an Intel network card, then five codes at once with one barcode error, and the disks and network cards of a computer with serial numbers masked](docs/images/demo.gif)
 
 - **One command, no type to choose.** Paste a code: hwdict recognises what it is.
 - **Offline and private.** Your codes never leave your machine. Only `hwdict run update` uses the network, to download public registries.
@@ -48,7 +48,7 @@ With Nix, update with `git pull` then `nix profile upgrade hwdict-cli`.
 
 ![Five codes identified on one line each, including a barcode with a wrong check digit](docs/images/many.png)
 
-*Captured from hwdict 0.2.0 with real public registries. The computer in the inventory is invented (`tests/fake_machine.py`); typing is sped up.*
+*Captured from hwdict 0.2.1 with real public registries. The computer in the inventory is invented (`tests/fake_machine.py`); typing is sped up.*
 
 ## What it recognises
 

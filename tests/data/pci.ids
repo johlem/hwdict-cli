@@ -9,3 +9,5 @@ ffff  Last Vendor
 
 C 02  Network controller
 	00  Ethernet controller
+C 06  Bridge
+	00  Host bridge

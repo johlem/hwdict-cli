@@ -286,6 +286,18 @@ class Hardware(unittest.TestCase):
         self.assertEqual((card["summary"], card["fields"]["class"], card["fields"]["driver"]),
                          ("Example Silicon, Example Network Card", "Ethernet controller", "igc"))
 
+    def test_lessons_from_a_real_computer(self):
+        items = self.items()
+        self.assertEqual(items["sda"]["summary"], "CT2000P3PSSD8")
+        self.assertEqual(items["sda"]["fields"]["connection"], "USB")
+        self.assertNotIn("connection", items["nvme0n1"]["fields"])
+        self.assertNotIn("serial", items["usb1"]["fields"])
+        self.assertEqual(items["wlp9s0"]["fields"]["factory_mac"], "00:00:0c:12:ab:cd")
+        self.assertEqual(items["wlp9s0"]["fields"]["scope"], "locally administered")
+        self.assertIn("0000:0b:00.0", self.items("--mask"))   # a PCI address is not a secret
+        text = self.run_it()[1]
+        self.assertLess(text.index("PCI devices"), text.index("PCI internals"))
+
     def test_what_is_not_hardware_is_left_out(self):
         items = self.items()
         for name in ("lo", "loop0", "HDMI-A-1", "DIMM_B2", "1-4:1.0"):

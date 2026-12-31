@@ -8,7 +8,8 @@ import sys
 from pathlib import Path
 
 SECRETS = ("PC0FAKE1", "BOARDFAKE22", "RAMFAKE33", "S7FAKE0044", "SCREENFAKE5", "BATFAKE66", "USBFAKE7777",
-           "00:00:0c:aa:bb:cc", "00000caabbcc")
+           "00:00:0c:aa:bb:cc", "00000caabbcc",
+           "f2:00:00:dd:ee:ff", "00:00:0c:12:ab:cd", "DISKFAKE88")
 
 
 def smbios():
@@ -74,12 +75,20 @@ def build(root):
     many("sys/block/nvme0n1/queue", rotational=0)
     many("sys/block/nvme0n1/device", model="Samsung SSD 990 PRO 2TB", serial="S7FAKE0044", firmware_rev="4B2QJXD7")
     many("sys/block/loop0", size=8)
+    enclosure = "sys/devices/pci0000:00/usb4/4-3/block/sda"   # an SSD behind a USB adapter
+    many(enclosure, dev="8:0", size=3907029168, removable=0)
+    many(f"{enclosure}/device", vendor="CT2000P3", model="PSSD8", rev="1.00")
+    (root / "sys/block/sda").symlink_to(root / enclosure)
+    put("run/udev/data/b8:0", "E:ID_SERIAL_SHORT=DISKFAKE88")
     put("sys/class/drm/card1-DP-1/edid", edid())
     put("sys/class/drm/card1-HDMI-A-1/edid", b"")
 
     many("sys/class/net/enx00000caabbcc", address="00:00:0c:aa:bb:cc")
     (root / "sys/class/net/enx00000caabbcc/device").mkdir()
     driver("sys/class/net/enx00000caabbcc/device", "r8169")
+    many("sys/class/net/wlp9s0", address="f2:00:00:dd:ee:ff")
+    many("sys/class/net/wlp9s0/phy80211", macaddress="00:00:0c:12:ab:cd")
+    many("sys/class/net/wlp9s0/device", vendor="0x14c3", device="0x7925")
     many("sys/class/net/lo", address="00:00:00:00:00:00")
     many("sys/class/power_supply/BAT0", type="Battery", manufacturer="Example Cells", model_name="EC-57",
          technology="Li-ion", energy_full=52000000, energy_full_design=57000000, cycle_count=112,
@@ -101,6 +110,8 @@ def build(root):
          product="Security Key", serial="USBFAKE7777")
     many("sys/bus/usb/devices/1-4/1-4:1.0", bInterfaceClass="03")
     many("sys/bus/usb/devices/1-4:1.0", bInterfaceClass="03")
+    many("sys/bus/usb/devices/usb1", idVendor="1d6b", idProduct="0002", manufacturer="Linux 6.18.71 xhci-hcd",
+         product="xHCI Host Controller", serial="0000:0b:00.0")
     return root
 
 

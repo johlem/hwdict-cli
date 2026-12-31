@@ -94,16 +94,23 @@ def text(results, paint, width=None, detailed=None):
 
 def hardware_text(results, titles, paint, width=None):
     """One section per kind. Identical PCI and USB lines are shown once, with their number."""
+    def section(r):
+        # Bridges, memory controllers and other internals would bury the cards that matter.
+        internal = ("bridge", "iommu", "smbus", "memory controller", "system peripheral", "signal processing")
+        name = str(r.fields.get("class", "")).lower()
+        return "internal" if r.type == "pci" and "non-volatile" not in name and any(
+            word in name for word in internal) else r.type
+
     lines = []
-    for kind, title in titles.items():
+    for kind, title in {**titles, "internal": "PCI internals (bridges, bus controllers)"}.items():
         rows = {}
-        for r in (r for r in results if r.type == kind):
+        for r in (r for r in results if section(r) == kind):
             fields = {k: v for k, v in r.fields.items() if k not in ("class", "board_vendor", "board", "driver")}
             if fields.get("device_says", "").lower() == r.summary.lower():
                 del fields["device_says"]
-            details = [str(v) if k in ("size", "technology", "resolution", "health", "mac", "functions")
+            details = [str(v) if k in ("size", "technology", "resolution", "health", "mac", "functions", "adapter")
                        else f"{k.replace('_', ' ')} {v}" for k, v in fields.items()]
-            place = ":".join(r.code.split(":")[:2]) if kind in ("pci", "usb") else r.input
+            place = ":".join(r.code.split(":")[:2]) if r.type in ("pci", "usb") else r.input
             name = f"{r.fields['class']}: {r.summary}" if r.fields.get("class") else r.summary
             key = (r.status, place, name, ", ".join(details), tuple(r.notes))
             rows[key] = rows.get(key, 0) + 1
