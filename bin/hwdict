@@ -1,0 +1,10 @@
+#!/usr/bin/env python3
+"""Run hwdict straight from a clone, without installing anything."""
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+
+from hwdict.cli import main  # noqa: E402
+
+sys.exit(main())

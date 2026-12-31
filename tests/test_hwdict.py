@@ -1,0 +1,247 @@
+"""Run with: python3 -m unittest discover -s tests"""
+import contextlib
+import csv
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+import urllib.error
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "src"))
+
+from hwdict import cli, ean, sources  # noqa: E402
+from hwdict.lookup import identify  # noqa: E402
+
+DATA = str(ROOT / "tests" / "data")   # invented companies, not extracts of the real registries
+
+
+def run(*argv, stdin="", env=None):
+    out, err = io.StringIO(), io.StringIO()
+    with mock.patch.dict(os.environ, {"HWDICT_DATA_DIR": DATA, **(env or {})}), \
+            mock.patch("sys.stdin", io.StringIO(stdin)), \
+            contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = cli.main(list(argv))
+    return code, out.getvalue(), err.getvalue()
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        patch = mock.patch.dict(os.environ, {"HWDICT_DATA_DIR": DATA})
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.library = sources.Library()
+
+    def one(self, code, only=None):
+        results = identify(code, self.library, only)
+        self.assertEqual(len(results), 1, results)
+        return results[0]
+
+
+class Mac(Base):
+    def test_every_notation_gives_the_same_answer(self):
+        for text in ("00:02:AA:12:34:56", "00-02-aa-12-34-56", "0002.aa12.3456", "0002AA123456",
+                     "00:02:AA", "0002AA", "00:02:AA:FF:FE:12:34:56"):
+            self.assertEqual(self.one(text).summary, "Example Networks", text)
+
+    def test_longest_block_wins(self):
+        self.assertEqual(self.one("00:02:BB:10:00:01").summary, "Medium Block Ltd")
+        self.assertEqual(self.one("00:02:BB:23:40:01").summary, "Small Block GmbH")
+
+    def test_shared_block_without_owner_is_only_partial(self):
+        self.assertEqual(self.one("00:02:BB:F0:00:01").status, "partial")
+        self.assertEqual(self.one("00:02:BB").status, "partial")
+
+    def test_private_owner_and_quoted_address(self):
+        self.assertIn("asked the IEEE", self.one("00:02:CC:00:00:01").summary)
+        found = self.one("00:02:DD:00:00:01")
+        self.assertEqual((found.summary, found.fields["address"]), ("Quoted, Inc.", "Line one Line two"))
+
+    def test_local_address_has_no_manufacturer(self):
+        for first in ("02", "06", "0A", "0E", "DA"):
+            result = self.one(f"{first}:11:22:33:44:55")
+            self.assertEqual((result.status, result.fields["scope"]), ("decoded", "locally administered"))
+
+    def test_multicast_and_broadcast(self):
+        self.assertIn("Broadcast", self.one("ff:ff:ff:ff:ff:ff").summary)
+        self.assertIn("IPv4 multicast", self.one("01:00:5e:00:00:fb").summary)
+        self.assertIn("IPv6 multicast", self.one("33:33:00:00:00:01").summary)
+
+    def test_unknown_prefix(self):
+        self.assertEqual(self.one("00:99:99:00:00:0A").status, "not_found")
+
+
+class Ids(Base):
+    def test_a_pair_is_searched_on_both_buses(self):
+        results = identify("1111:0001", self.library)
+        self.assertEqual([(r.type, r.summary) for r in results],
+                         [("usb", "Alpha Devices, Alpha Mouse"), ("pci", "Alpha PCI, Alpha Ethernet")])
+        self.assertEqual({r.confidence for r in results}, {"medium"})
+
+    def test_forced_type(self):
+        for code, only in (("1111:0001", "usb"), ("usb:1111:0001", None), ("0x1111:0x0001", "usb"),
+                           ("usb:v1111p0001d0100dc00", None)):
+            self.assertEqual(self.one(code, only).summary, "Alpha Devices, Alpha Mouse")
+
+    def test_exact_match_wins_over_vendor_only(self):
+        result = self.one("1111:0002")   # known on USB, vendor only on PCI
+        self.assertEqual((result.type, result.status), ("usb", "found"))
+        self.assertIn("Also read as PCI: Alpha PCI, unknown device 0002.", result.notes)
+
+    def test_board_and_modalias(self):
+        for code in ("1111:0001:2222:0009", "pci:v00001111d00000001sv00002222sd00000009bc02"):
+            result = self.one(code)
+            self.assertEqual((result.fields["board_vendor"], result.fields["board"]), ("Beta PCI", "Beta Board"))
+
+    def test_vendor_alone_and_last_line_of_file(self):
+        self.assertEqual(self.one("usb:1111").fields["known_products"], 2)
+        self.assertEqual(self.one("pci:ffff").summary, "Last Vendor")
+
+    def test_unknown_product_is_partial(self):
+        self.assertEqual(self.one("usb:1111:9999").status, "partial")
+        self.assertEqual(self.one("usb:9999:9999").status, "not_found")
+
+    def test_control_characters_are_removed(self):
+        self.assertNotIn("\x1b", self.one("usb:1111:0002").summary)
+
+
+class Ean(Base):
+    def test_known_check_digits(self):
+        # Public examples: GS1 documentation, Wikipedia and ISBN.
+        for code in ("4006381333931", "9780306406157", "036000291452", "73513537", "10614141000415"):
+            self.assertEqual(self.one(code, "ean").status, "decoded", code)
+
+    def test_every_single_digit_error_is_caught(self):
+        good = "4006381333931"
+        for place in range(13):
+            for digit in set("0123456789") - {good[place]}:
+                self.assertEqual(self.one(good[:place] + digit + good[place + 1:]).status, "invalid")
+
+    def test_prefix(self):
+        self.assertEqual(self.one("4006381333931").fields["issued_by"], "GS1 Germany")
+        self.assertEqual(self.one("978-0-306-40615-7").fields["use"], "book (ISBN)")
+        self.assertEqual(self.one("036000291452", "ean").fields["issued_by"], "GS1 United States")
+        in_store = "210000000000"
+        self.assertIn("restricted", self.one(in_store + str(ean.check_digit(in_store))).fields["use"])
+
+    def test_prefix_table_is_coherent(self):
+        used = {n for low, high, _ in ean.USES for n in range(low, high + 1)}
+        self.assertFalse(used & set(ean.MEMBERS))
+        self.assertTrue(all(0 <= n <= 999 for n in ean.MEMBERS))
+
+    def test_twelve_digits_can_also_be_a_mac_address(self):
+        body = "0002" + "10000000"[:7]
+        self.assertTrue(all(r.type in ("ean", "mac") for r in identify(body + str(ean.check_digit(body)), self.library)))
+
+
+class NoRegistry(unittest.TestCase):
+    def test_not_checked_is_never_not_found(self):
+        with tempfile.TemporaryDirectory() as empty, mock.patch.dict(os.environ, {"HWDICT_DATA_DIR": empty}):
+            library = sources.Library()
+            self.assertEqual(identify("00:02:AA:00:00:01", library)[0].status, "not_checked")
+            self.assertEqual({r.status for r in identify("1111:0001", library)}, {"not_checked"})
+            self.assertEqual(identify("4006381333931", library)[0].status, "decoded")
+
+
+class Update(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+        patch = mock.patch.dict(os.environ, {"HWDICT_DATA_DIR": folder.name})
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.source = sources.Source("usb", "t", ("usb.ids",), (("usb.ids", "https://a.example/usb.ids"),), 2)
+
+    def update(self, opener, source=None):
+        return sources.update(source or self.source, opener=opener, pause=lambda s: None)
+
+    def test_good_file(self):
+        path, entries, _ = self.update(lambda *a: b"1111  A\n2222  B\n")
+        self.assertEqual((path.name, entries), ("usb.ids", 2))
+
+    def test_broken_file_never_replaces_a_good_one(self):
+        (self.folder / "usb.ids").write_text("good")
+        for bad in (b"", b"<html>captive portal</html>"):
+            with self.assertRaises(sources.SourceError):
+                self.update(lambda *a: bad)
+        self.assertEqual((self.folder / "usb.ids").read_text(), "good")
+        self.assertEqual(len(list(self.folder.iterdir())), 1)
+
+    def test_retry_then_success(self):
+        answers = [urllib.error.URLError("down"), TimeoutError(), b"1111  A\n2222  B\n"]
+
+        def opener(*_):
+            answer = answers.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+        self.assertEqual(self.update(opener)[1], 2)
+
+    def test_fallback_only_without_a_better_file(self):
+        source = sources.Source("oui", "t", ("oui.csv", "oui.txt"),
+                                (("oui.csv", "https://a.example/x"), ("oui.txt", "https://b.example/y")), 1)
+
+        def opener(url, *_):
+            if "a.example" in url:
+                raise urllib.error.HTTPError(url, 418, "", {}, None)
+            return b"0002AA     (base 16)\t\tExample\n"
+        self.assertEqual(self.update(opener, source)[0].name, "oui.txt")
+        (self.folder / "oui.csv").write_text("better")
+        with self.assertRaises(sources.SourceError):
+            self.update(opener, source)
+
+    def test_plain_http_redirect_is_refused(self):
+        with self.assertRaises(sources.SourceError):
+            sources._HttpsOnly().redirect_request(None, None, 302, "", {}, "http://a.example/")
+
+
+class Cli(unittest.TestCase):
+    def test_exit_codes(self):
+        self.assertEqual(run("00:02:AA:00:00:01")[0], 0)
+        self.assertEqual(run("usb:1111:0001", "4006381333932")[0], 1)
+        for wrong in ((), ("--nope",), ("show",), ("show", "stauts"), ("docter",), ("--input", "/nope"),
+                      ("1111:0001", "-o", "x.pdf"), ("1111:0001", "--json", "--format", "csv")):
+            code, out, err = run(*wrong)
+            self.assertEqual((code, out), (2, ""), wrong)
+            self.assertTrue(err)
+
+    def test_misspelt_command_is_suggested(self):
+        self.assertIn("Did you mean: hwdict doctor", run("docter")[2])
+
+    def test_json_is_valid_even_on_failure(self):
+        code, out, _ = run("4006381333932", "hello world", "--json")
+        body = json.loads(out)
+        self.assertEqual((code, [r["status"] for r in body["results"]]), (1, ["invalid", "unrecognised"]))
+
+    def test_input_file_stdin_and_comments(self):
+        body = json.loads(run("--input", "-", "--json", stdin="# list\nusb:1111\n\nusb:1111\nusb:2222\n")[1])
+        self.assertEqual([r["input"] for r in body["results"]], ["usb:1111", "usb:2222"])
+
+    def test_exports_hold_the_same_items(self):
+        with tempfile.TemporaryDirectory() as folder:
+            codes = ("1111:0001", "00:02:AA", "=1+1")
+            for extension in ("json", "csv", "md", "txt"):
+                target = Path(folder, "r." + extension)
+                self.assertEqual(run(*codes, "-o", str(target))[0], 1)
+                self.assertEqual(run(*codes, "-o", str(target))[0], 1)   # refused: it exists
+                self.assertIn("Alpha Ethernet", target.read_text())
+            rows = list(csv.DictReader(io.StringIO(Path(folder, "r.csv").read_text())))
+            self.assertEqual((len(rows), rows[-1]["input"]), (4, "'=1+1"))
+            self.assertEqual(json.loads(Path(folder, "r.csv.meta.json").read_text())["codes"], 3)
+
+    def test_no_colour_when_redirected(self):
+        self.assertNotIn("\x1b", run("00:02:AA")[1])
+        self.assertIn("\x1b", run("00:02:AA", "--color", "always")[1])
+
+    def test_status_and_doctor(self):
+        self.assertEqual(run("show", "status")[0], 0)
+        self.assertEqual(run("doctor")[0], 1)   # the test registries are far too small
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hwdict"
+description = "Look up any hardware code, offline first: MAC, USB, PCI, EAN"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+authors = [{ name = "Johnny Lemarquis" }]
+keywords = ["hardware", "mac", "oui", "usb", "pci", "ean", "gtin", "cli", "offline"]
+dependencies = []
+dynamic = ["version"]
+
+[project.urls]
+Homepage = "https://github.com/johlem/hwdict"
+
+[project.scripts]
+hwdict = "hwdict.cli:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "hwdict.__version__" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
