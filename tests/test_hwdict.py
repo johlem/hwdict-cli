@@ -71,6 +71,9 @@ class Mac(Base):
         self.assertIn("IPv4 multicast", self.one("01:00:5e:00:00:fb").summary)
         self.assertIn("IPv6 multicast", self.one("33:33:00:00:00:01").summary)
 
+    def test_all_zero_address_is_not_a_manufacturer(self):
+        self.assertIn("Empty address", self.one("00:00:00:00:00:00").summary)
+
     def test_unknown_prefix(self):
         self.assertEqual(self.one("00:99:99:00:00:0A").status, "not_found")
 

@@ -31,6 +31,11 @@ def lookup(text, digits, library):
     result = Result(text, "mac", pretty(digits), "decoded", "")
     result.fields = {"scope": "locally administered" if local else "universal",
                      "delivery": "multicast" if group else "unicast"}
+    if len(digits) > 6 and not int(digits, 16):
+        # The registry gives this block to Xerox, but nobody means Xerox here.
+        result.summary, result.confidence = "Empty address: loopback interface or no address set", "high"
+        result.source = "address structure"
+        return result
     if group:
         for prefix, meaning in WELL_KNOWN:
             if digits.startswith(prefix):
