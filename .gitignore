@@ -4,3 +4,9 @@ __pycache__/
 build/
 dist/
 .venv/
+
+# Nix build link, and reports exported at the root of the clone
+/result
+/*.csv
+/*.meta.json
+/*.json

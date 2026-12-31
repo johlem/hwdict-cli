@@ -19,7 +19,16 @@ git clone https://github.com/johlem/hwdict-cli && cd hwdict-cli
 
 Expected result: `Cisco Systems, Inc`, with the address block, the source and its date.
 
-To install the `hwdict` command instead: `python3 -m pip install .` in a virtual environment, or `pipx install .`
+### Install the `hwdict` command
+
+From the clone:
+
+| System | Command |
+|---|---|
+| NixOS, or Nix with flakes | `nix profile add .` |
+| Other Linux, macOS | `pipx install .` |
+
+With Nix, update with `git pull` then `nix profile upgrade hwdict-cli`.
 
 ## Screenshots
 
